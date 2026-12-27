@@ -1,0 +1,87 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, perf/animation-frame-budget-v3 ]
+  pull_request:
+    branches: [ main, perf/animation-frame-budget-v3 ]
+  workflow_dispatch:
+    inputs:
+      include_all_abis:
+        description: Upload all ABI debug APKs instead of only arm64-v8a and universal
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JetBrains JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: jetbrains
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-cleanup: on-success
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Phone debug APK
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --max-workers=1 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8" \
+            -Dorg.gradle.parallel=false \
+            -Dorg.gradle.daemon=false \
+            -Dorg.gradle.java.installations.fromEnv=JAVA_HOME \
+            -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: Show built debug APKs
+        run: ls -lh app/build/outputs/apk/debug/
+
+      - name: Upload Phone APK artifact (arm64-v8a + universal)
+        if: ${{ inputs.include_all_abis != true }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: PixelTune-phone-debug-apk
+          path: |
+            app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+            app/build/outputs/apk/debug/app-universal-debug.apk
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload Phone APK artifacts (all ABIs)
+        if: ${{ inputs.include_all_abis == true }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: PixelTune-phone-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 3
+          if-no-files-found: error
